@@ -391,8 +391,8 @@ class QualityDomainPrefixPrompt(DataTransformFn):
                 "quality_dropped": np.int32(drop_q), "domain_dropped": np.int32(drop_d)}
 
 
-# Loss/telemetry groups of the stage-2 `source` column (abc|molmo|oopsie_<lab>|absim|absim_teleop).
-SOURCE_GROUPS = ("abc", "oopsie", "absim", "absim_teleop")
+# Loss/telemetry groups of the stage-2 `source` column (abc|molmo|oopsie_<lab>|absim|absim_teleop|yam_real).
+SOURCE_GROUPS = ("abc", "oopsie", "absim", "absim_teleop", "yam_real")
 
 
 def source_group(source: str) -> int:
@@ -404,6 +404,8 @@ def source_group(source: str) -> int:
         return 2
     if source == "absim_teleop":
         return 3
+    if source == "yam_real":  # real YAM harvest repos (assemble_v21 label yamreal)
+        return 4
     raise ValueError(f"unknown source {source!r}")
 
 
