@@ -249,10 +249,24 @@ class AbsoluteActions(DataTransformFn):
         data["actions"] = actions
         return data
 
+QUALITY_TAGS = ("<quality=success>", "<quality=failure>")  # row 0 / row 1 of Pi0.quality_embed
+
+
+def split_quality_tag(prompt: str) -> tuple[int, str]:
+    """Matt's tag-in-front gate: only a prompt that STARTS with exactly one of QUALITY_TAGS gets a row (0 success / 1 failure)
+    and the tag stripped; anything else -> -1 and the prompt unchanged (ExpertBC path)."""
+    for row, tag in enumerate(QUALITY_TAGS):
+        if prompt.startswith(tag):
+            return row, prompt[len(tag):].lstrip()
+    return -1, prompt
+
+
 @dataclasses.dataclass(frozen=True)
 class TokenizePrompt(DataTransformFn):
     tokenizer: _tokenizer.PaligemmaTokenizer
     discrete_state_input: bool = False
+    # Pi0Config.quality_token_in_front: emit `quality_idx` (0/1/-1) and tokenize the prompt WITHOUT the leading tag.
+    quality_token: bool = False
 
     def __call__(self, data: DataDict) -> DataDict:
         if (prompt := data.pop("prompt", None)) is None:
@@ -273,8 +287,13 @@ class TokenizePrompt(DataTransformFn):
         if not isinstance(prompt, str):
             prompt = prompt.item()
 
+        extra = {}
+        if self.quality_token:
+            row, prompt = split_quality_tag(prompt)
+            extra["quality_idx"] = np.int32(row)
+
         tokens, token_masks = self.tokenizer.tokenize(prompt, state)
-        return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks}
+        return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks, **extra}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -350,6 +369,7 @@ class QualityDomainPrefixPrompt(DataTransformFn):
     seed: int = 0
     field_dropout: bool = False
     prompt_remap: dict[str, str] | None = None
+    include_domain: bool = True  # False: quality-only prefix `<quality=..> <task>`
 
     def __call__(self, data: DataDict) -> DataDict:
         task = self.tasks[int(data["task_index"])]
@@ -364,7 +384,7 @@ class QualityDomainPrefixPrompt(DataTransformFn):
         parts = []
         if not drop_q:
             parts.append(f"<quality={'success' if int(data['quality']) == 1 else 'failure'}>")
-        if not drop_d:
+        if not drop_d and self.include_domain:
             parts.append(f"<domain={'sim' if int(data['domain']) == 1 else 'real'}>")
         parts.append(task)
         return {**data, "prompt": " ".join(parts), "prefix_dropped": np.int32(drop_q or drop_d),

@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import os
 import pathlib
@@ -55,7 +56,12 @@ def create_trained_policy(
         model = train_config.model.load_pytorch(train_config, weight_path)
         model.paligemma_with_expert.to_bfloat16_for_selected_params("bfloat16")
     else:
-        model = train_config.model.load(_model.restore_params(checkpoint_dir / "params", dtype=jnp.bfloat16))
+        params = _model.restore_params(checkpoint_dir / "params", dtype=jnp.bfloat16)
+        has_quality = "quality_embed" in params and hasattr(train_config.model, "quality_token_in_front")
+        if has_quality != bool(getattr(train_config.model, "quality_token_in_front", False)) and hasattr(train_config.model, "quality_token_in_front"):
+            logging.info(f"tag-in-front auto-detect: checkpoint has quality_embed={has_quality}; overriding config")
+            train_config = dataclasses.replace(train_config, model=dataclasses.replace(train_config.model, quality_token_in_front=has_quality))
+        model = train_config.model.load(params)
     data_config = train_config.data.create(train_config.assets_dirs, train_config.model)
     if norm_stats is None:
         # We are loading the norm stats from the checkpoint instead of the config assets dir to make sure

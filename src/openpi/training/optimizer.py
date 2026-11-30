@@ -1,6 +1,7 @@
 import dataclasses
 from typing import Protocol, runtime_checkable
 
+import jax
 import jax.numpy as jnp
 import optax
 
@@ -102,8 +103,23 @@ class SGD(OptimizerConfig):
         return optax.sgd(lr, momentum=self.momentum, nesterov=self.nesterov)
 
 
+def _quality_label(path, _leaf) -> str:
+    return "quality" if "quality_embed" in jax.tree_util.keystr(path) else "default"
+
+
 def create_optimizer(
-    optimizer: OptimizerConfig, lr_schedule: LRScheduleConfig, weight_decay_mask: at.PyTree | None = None
+    optimizer: OptimizerConfig, lr_schedule: LRScheduleConfig, weight_decay_mask: at.PyTree | None = None,
+    quality_lr_scale: float | None = None,
 ) -> optax.GradientTransformation:
     lr = lr_schedule.create()
-    return optimizer.create(lr, weight_decay_mask=weight_decay_mask)
+    if quality_lr_scale is None:
+        return optimizer.create(lr, weight_decay_mask=weight_decay_mask)
+    # Matt's tag-in-front: `quality_embed` (zero-init) trains in its own AdamW group at quality_lr_scale x the base lr and no
+    # weight decay; everything else keeps the base optimizer. One global-norm clip over all groups.
+    if not isinstance(optimizer, AdamW):
+        raise ValueError("quality_lr_scale needs the AdamW optimizer")
+    fast_lr = (lambda step: lr(step) * quality_lr_scale) if callable(lr) else lr * quality_lr_scale
+    base = optax.adamw(lr, b1=optimizer.b1, b2=optimizer.b2, eps=optimizer.eps, weight_decay=optimizer.weight_decay, mask=weight_decay_mask)
+    fast = optax.adamw(fast_lr, b1=optimizer.b1, b2=optimizer.b2, eps=optimizer.eps, weight_decay=0.0)
+    labels = lambda params: jax.tree_util.tree_map_with_path(_quality_label, params)  # noqa: E731
+    return optax.chain(optax.clip_by_global_norm(optimizer.clip_gradient_norm), optax.multi_transform({"default": base, "quality": fast}, labels))

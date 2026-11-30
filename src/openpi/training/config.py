@@ -108,6 +108,8 @@ class DataConfig:
     strata_alpha: float = 0.5
     # QualityDomainPrefixPrompt: drop quality and domain independently (each with meta_prefix_dropout) instead of as one.
     meta_prefix_field_dropout: bool = False
+    # QualityDomainPrefixPrompt: False = quality-only prefix (no <domain=..> tag); the real-world MetaBC runs.
+    meta_prefix_domain: bool = True
     # JSON {task string: canonical task string} applied before the prefix (yam/pretrain/absim_prompt_remap.json).
     prompt_remap_json: str | None = None
     # LeRobot video timestamp tolerance (s), lerobot's default. The stage-2/3 configs set 0.05: 1e-4 kills a run on a
@@ -165,6 +167,7 @@ class ModelTransformFactory(GroupFactory):
                         _transforms.TokenizePrompt(
                             _tokenizer.PaligemmaTokenizer(model_config.max_token_len),
                             discrete_state_input=model_config.discrete_state_input,
+                            quality_token=model_config.quality_token_in_front,
                         ),
                         _transforms.PadStatesAndActions(model_config.action_dim),
                     ],
@@ -587,6 +590,9 @@ class TrainConfig:
     lr_schedule: _optimizer.LRScheduleConfig = dataclasses.field(default_factory=_optimizer.CosineDecaySchedule)
     optimizer: _optimizer.OptimizerConfig = dataclasses.field(default_factory=_optimizer.AdamW)
     ema_decay: float | None = 0.99
+    # Matt's tag-in-front: lr multiplier of the `quality_embed` optimizer group (used only when model.quality_token_in_front).
+    # His run: base 1e-5 x 100 = 1e-3; ours: base 2.5e-5 x 40 = 1e-3.
+    outcome_embed_lr_scale: float = 40.0
 
     # Specifies which weights should be frozen.
     freeze_filter: tyro.conf.Suppress[Filter] = dataclasses.field(default_factory=nnx.Nothing)
@@ -2216,6 +2222,74 @@ _CONFIGS = [
     # RoboArena & PolaRiS configs.
     *roboarena_config.get_roboarena_configs(),
     *polaris_config.get_polaris_configs(),
+
+    # Real-world MetaBC campaign (2026-11-29, docs/REAL_METABC.md): six harvest tasks (PlaceTeaBag, ToastBread, MakeCoffee,
+    # SortUtensils, BuildSprinkler, HangMugs) from the YAM pretrain step 66699 (ABC-130k + MolmoAct2, no harvest data), same
+    # contract as pi05_yam_mt9_h32_ft (v2.1 repo, cameras top / left_wrist / right_wrist, horizon 32, pretrain norm stats via
+    # AssetsConfig). Six runs: rw_expert_{10,25,50} = 10 / 25 / 50% of each task's successful teleop demos, plain instruction;
+    # rw_meta_{10,25,50} = the same demos tagged <quality=success> + the whole failure pool tagged <quality=failure>, fixed
+    # 50/50 per-batch strata (needs <repo>/meta/episode_strata.jsonl), no dropout, Matt's tag-in-front learned token
+    # (quality_token_in_front + outcome_embed_lr_scale 40 -> 1e-3). 100k steps, constant 2.5e-5 after a 1k warmup, every 5k
+    # checkpoint kept. Env (sm_entry.sh MODE=finetune): YAM_FT_REPO_ID, YAM_PRETRAIN_PARAMS, YAM_PRETRAIN_ASSETS_DIR.
+    *[
+        TrainConfig(
+            name=f"pi05_yam_rw_{arm}_{pct}",
+            project_name="openpi",
+            model=pi0_config.Pi0Config(pi05=True, action_horizon=32, quality_token_in_front=(arm == "meta")),
+            data=SimpleDataConfig(
+                repo_id=os.environ.get("YAM_FT_REPO_ID", f"local/yam_rw_{arm}_{pct}_v21"),
+                assets=AssetsConfig(assets_dir=os.environ.get("YAM_PRETRAIN_ASSETS_DIR"), asset_id="local/abc_mm2_train_v21"),
+                data_transforms=lambda model: _transforms.Group(
+                    inputs=[yam_policy.YAMInputs(model_type=model.model_type)],
+                    outputs=[yam_policy.YAMOutputs()],
+                ),
+                base_config=DataConfig(
+                    repack_transforms=_transforms.Group(
+                        inputs=[
+                            _transforms.RepackTransform(
+                                {
+                                    "observation/image_head": "observation.images.top",
+                                    "observation/image_left_wrist": "observation.images.left_wrist",
+                                    "observation/image_right_wrist": "observation.images.right_wrist",
+                                    "observation/state": "observation.state",
+                                    "actions": "action",
+                                    "prompt": "prompt",
+                                }
+                            )
+                        ]
+                    ),
+                    prompt_from_task=True,
+                    action_sequence_keys=("action",),
+                    video_tolerance_s=0.05,
+                    **(
+                        {
+                            "meta_prefix_dropout": 0.0,
+                            "meta_prefix_field_dropout": True,
+                            "meta_prefix_domain": False,
+                            "strata_mix": {"real_success": 0.5, "real_failure": 0.5},
+                        }
+                        if arm == "meta"
+                        else {}
+                    ),
+                ),
+            ),
+            weight_loader=weight_loaders.CheckpointWeightLoader(os.environ.get("YAM_PRETRAIN_PARAMS", "gs://openpi-assets/checkpoints/pi05_base/params")),
+            optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
+            outcome_embed_lr_scale=40.0,
+            ema_decay=0.99,
+            batch_size=64,
+            num_workers=16,
+            fsdp_devices=8,
+            lr_schedule=_optimizer.CosineDecaySchedule(warmup_steps=1000, peak_lr=2.5e-5, decay_steps=100_000, decay_lr=2.5e-5),
+            num_train_steps=100_000,
+            save_interval=5_000,
+            keep_period=5_000,
+            log_interval=50,
+            wandb_enabled=True,
+        )
+        for arm in ("expert", "meta")
+        for pct in (10, 25, 50)
+    ],
 ]
 
 if len({config.name for config in _CONFIGS}) != len(_CONFIGS):
