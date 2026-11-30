@@ -90,3 +90,13 @@ def test_observation_roundtrip_keeps_quality_idx():
                                         "state": np.zeros((1, 2), np.float32), "quality_idx": np.array([1], np.int32)})
     assert int(obs.quality_idx[0]) == 1
     assert obs.to_dict()["quality_idx"][0] == 1
+
+
+def test_compute_loss_traces_with_quality_token():
+    # the whole pi05 forward (prefix with the leading token + suffix, attention mask, flow loss) composes abstractly
+    cfg = _pi0_config.Pi0Config(paligemma_variant="dummy", action_expert_variant="dummy", pi05=True, action_horizon=8, quality_token_in_front=True)
+    model = nnx.eval_shape(cfg.create, jax.random.key(0))
+    graphdef, state = nnx.split(model)
+    obs, actions = cfg.inputs_spec(batch_size=2)
+    loss = jax.eval_shape(lambda st, o, a, gd=graphdef: nnx.merge(gd, st).compute_loss(jax.random.key(1), o, a), state, obs, actions)
+    assert loss.shape == (2, 8)

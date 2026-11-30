@@ -2226,7 +2226,8 @@ _CONFIGS = [
     # Real-world MetaBC campaign (2026-11-29, docs/REAL_METABC.md): six harvest tasks (PlaceTeaBag, ToastBread, MakeCoffee,
     # SortUtensils, BuildSprinkler, HangMugs) from the YAM pretrain step 66699 (ABC-130k + MolmoAct2, no harvest data), same
     # contract as pi05_yam_mt9_h32_ft (v2.1 repo, cameras top / left_wrist / right_wrist, horizon 32, pretrain norm stats via
-    # AssetsConfig). Six runs: rw_expert_{10,25,50} = 10 / 25 / 50% of each task's successful teleop demos, plain instruction;
+    # AssetsConfig). Six runs: rw_expert_{10,25,50} = 20 / 50 / 100 successful teleop demos per task (10 / 25 / 50% of the canonical
+    # 200-success sets, nested), plain instruction;
     # rw_meta_{10,25,50} = the same demos tagged <quality=success> + the whole failure pool tagged <quality=failure>, fixed
     # 50/50 per-batch strata (needs <repo>/meta/episode_strata.jsonl), no dropout, Matt's tag-in-front learned token
     # (quality_token_in_front + outcome_embed_lr_scale 40 -> 1e-3). 100k steps, constant 2.5e-5 after a 1k warmup, every 5k

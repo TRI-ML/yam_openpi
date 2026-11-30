@@ -6,7 +6,7 @@ the init of every deployed `pi05_yam_st_*_h32_66699`). Configs `pi05_yam_rw_{exp
 
 | | ExpertBC `rw_expert_<pct>` | MetaBC `rw_meta_<pct>` |
 |---|---|---|
-| data | <pct>% of each task's successful teleop demos (nested subsets), plain task prompt | the same demos tagged `<quality=success>` + the whole failure pool (failed teleop, failed eval rollouts, failed RL) tagged `<quality=failure>` |
+| data | 20 / 50 / 100 successful teleop demos per task for `_10` / `_25` / `_50` (10 / 25 / 50% of the canonical 200-success sets, nested subsets), plain task prompt | the same demos tagged `<quality=success>` + the whole failure pool (failed teleop, failed eval rollouts, failed RL) tagged `<quality=failure>` |
 | batch | 64 (fsdp 8) | 64, exactly 50 / 50 success / failure per batch (`strata_mix`, needs `<repo>/meta/episode_strata.jsonl`) |
 | prompt | task instruction | quality-only prefix (`meta_prefix_domain=False`, dropout 0) |
 | model | pi0.5, horizon 32 | + Matt's tag-in-front: `quality_token_in_front` (zero-init 2-row `quality_embed` before the image tokens, own AdamW group at 40 x lr = 1e-3, wd 0) |
