@@ -11,8 +11,8 @@ set -uo pipefail
 [ "${1:-}" = "train" ] && shift
 CFG=${CFG:-pi05_yam_abc_mm2_h32}; EXP=${EXP:-pi05_full_yam_abc_mm2_h32_sm_p5}; MODE=${MODE:-full}
 SRC_ROOT=${SRC_ROOT:-s3://sagemaker-us-west-2-124224456861/zheyuan.hu/data}
-S2=0; case $CFG in pi05_yam_s2*|pi05_yam_s3*) S2=1;; esac
-S2REPO=yam_s2_train_v21; case $CFG in pi05_yam_s2v2*|pi05_yam_s3*) S2REPO=yam_s2v2_train_v21;; esac  # v2 = v1 + ABC sim teleop; v3 = v2 repo, stratified
+S2=0; case $CFG in pi05_yam_s2*|pi05_yam_s3*|pi05_yam_mt9x200rc_sim*) S2=1;; esac
+S2REPO=yam_s2_train_v21; case $CFG in pi05_yam_s2v2*|pi05_yam_s3*|pi05_yam_mt9x200rc_sim*) S2REPO=yam_s2v2_train_v21;; esac  # v2 = v1 + ABC sim teleop; v3 = v2 repo, stratified
 if [ $S2 = 1 ]; then DATA_CACHE_URI=${DATA_CACHE_URI:-s3://tri-ml-datasets-uw2/tri-yam/pretrain_data/$S2REPO}
 else DATA_CACHE_URI=${DATA_CACHE_URI:-s3://tri-ml-datasets-uw2/tri-yam/pretrain_data/abc_molmo_v21}; fi
 OUT_URI=${OUT_URI:-s3://tri-ml-datasets-uw2/tri-yam/train_runs/$CFG}
@@ -73,7 +73,7 @@ if [ $S2 = 1 ]; then
     log "fetched in $(( $(date +%s)-t0 ))s"; df -h $W | tail -1
   fi
   [ -f $TRAIN/meta/assembly.json ] || { log "FATAL $TRAIN/meta/assembly.json missing"; exit 2; }
-  case $CFG in pi05_yam_s3*) [ -f $TRAIN/meta/episode_strata.jsonl ] || { log "FATAL $TRAIN/meta/episode_strata.jsonl missing (yam/pretrain/build_episode_strata.py)"; exit 2; };; esac
+  case $CFG in pi05_yam_s3*|pi05_yam_mt9x200rc_sim*) [ -f $TRAIN/meta/episode_strata.jsonl ] || { log "FATAL $TRAIN/meta/episode_strata.jsonl missing (yam/pretrain/build_episode_strata.py)"; exit 2; };; esac
   [ -f $TRAIN/lowdim_mm/action.npy ] || $PY $S/build_lowdim_memmap.py $TRAIN --workers 48 >> $W/logs/memmap.log 2>&1 || { log "FATAL train memmap failed"; exit 5; }
   [ "$MODE" = "smoke" ] && TRAIN_OVERRIDES="--num-train-steps 200 --lr-schedule.warmup-steps 20 --save-interval 100 --log-interval 10 ${TRAIN_OVERRIDES:-}"
   WANDB_TAGS=${WANDB_TAGS:-pi05,full_ft,pretrain,yam,stage2,$S2REPO,joint14_abs,horizon32,sagemaker,h100}

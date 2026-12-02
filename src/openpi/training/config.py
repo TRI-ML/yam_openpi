@@ -1171,6 +1171,33 @@ _CONFIGS = [
             ),
         ),
     ),
+    # Sim co-training fine-tune of the multitask mt9x200rc checkpoint (eval_checkpoints/pi05/pi05_yam_mt9x200rc_h32_ft_10ep_all/185532):
+    # 50 % Sergey's raiden-aspire-sim optimized demos (SortUtensils + PlaceTeaBagInTeapot, label absimteleop -> sim_success) /
+    # 50 % the real mt9x200 rgbclean episodes of the same two tasks (label yamreal -> real_success), per sampled frame. Plain
+    # prompts (no <quality>/<domain> prefix, no state dropout): the base was trained without them. Init/assets from env
+    # YAM_S2_INIT_PARAMS / YAM_S2_ASSETS_DIR (sm_entry passes the 185532 step); data = the prebuilt yam_mt9x200rc_sim_cotrain_v21 repo
+    # (docs/STAGE2.md build path with --repo absimteleop=<sim v2.1> --repo yamreal=<real v2.1>, then build_episode_strata.py).
+    dataclasses.replace(
+        _PI05_YAM_S3_META,
+        name="pi05_yam_mt9x200rc_sim_cotrain",
+        data=dataclasses.replace(
+            _PI05_YAM_S3_META.data,
+            base_config=dataclasses.replace(
+                _PI05_YAM_S3_META.data.base_config,
+                meta_prefix_dropout=None,
+                meta_prefix_field_dropout=False,
+                prompt_remap_json=None,
+                state_dropout=0.0,
+                strata_mix={"real_success": 0.5, "sim_success": 0.5},
+            ),
+        ),
+        batch_size=64,
+        lr_schedule=_optimizer.CosineDecaySchedule(warmup_steps=500, peak_lr=2.5e-5, decay_steps=10_000, decay_lr=2.5e-6),
+        num_train_steps=10_000,
+        save_interval=2_500,
+        keep_period=2_500,
+        max_to_keep=8,
+    ),
     # Fine-tune TEMPLATE from a YAM pretrain checkpoint onto one of our station LeRobot v2.1 repos (yam-data materialization,
     # cameras scene/left_wrist/right_wrist as observation.images.<camera>). Point the weight loader at a pretrain `params`
     # dir (env YAM_PRETRAIN_PARAMS, e.g. s3://.../pi05_full_yam_abc_mm2_h32_dgx3node/checkpoints/66700/params downloaded
