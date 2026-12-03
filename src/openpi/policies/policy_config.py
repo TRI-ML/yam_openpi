@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import logging
 import os
 import pathlib
@@ -79,11 +80,18 @@ def create_trained_policy(
         except ImportError:
             pytorch_device = "cpu"
 
+    # deploy_metadata.json may carry a prompt_prefix (MetaBC `<quality=success>`); the client sends the bare instruction
+    sidecar = pathlib.Path(checkpoint_dir) / "deploy_metadata.json"
+    prompt_prefix = json.loads(sidecar.read_text()).get("prompt_prefix") if sidecar.is_file() else None
+    if prompt_prefix:
+        logging.info(f"prompt_prefix from sidecar: {prompt_prefix!r}")
+
     return _policy.Policy(
         model,
         transforms=[
             *repack_transforms.inputs,
             transforms.InjectDefaultPrompt(default_prompt),
+            transforms.PrependPrompt(prompt_prefix),
             *data_config.data_transforms.inputs,
             transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
             *data_config.model_transforms.inputs,

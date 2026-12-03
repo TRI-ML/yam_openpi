@@ -100,3 +100,11 @@ def test_compute_loss_traces_with_quality_token():
     obs, actions = cfg.inputs_spec(batch_size=2)
     loss = jax.eval_shape(lambda st, o, a, gd=graphdef: nnx.merge(gd, st).compute_loss(jax.random.key(1), o, a), state, obs, actions)
     assert loss.shape == (2, 8)
+
+
+def test_prepend_prompt_prefix_once():
+    pre = _transforms.PrependPrompt("<quality=success>")
+    assert pre({"prompt": "make coffee"})["prompt"].item() == "<quality=success> make coffee"
+    assert pre({"prompt": np.asarray("<quality=success> make coffee")})["prompt"].item() == "<quality=success> make coffee"
+    assert _transforms.PrependPrompt(None)({"prompt": "make coffee"})["prompt"] == "make coffee"  # ExpertBC: untouched
+    assert "prompt" not in pre({"state": np.zeros(14)})

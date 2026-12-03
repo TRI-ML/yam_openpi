@@ -113,6 +113,22 @@ class InjectDefaultPrompt(DataTransformFn):
 
 
 @dataclasses.dataclass(frozen=True)
+class PrependPrompt(DataTransformFn):
+    """Deploy-time prompt prefix from the checkpoint's deploy_metadata.json `prompt_prefix` (MetaBC: `<quality=success>`),
+    so a station client that sends the bare task instruction still conditions the policy as it was trained."""
+
+    prefix: str | None
+
+    def __call__(self, data: DataDict) -> DataDict:
+        if self.prefix and "prompt" in data:
+            prompt = data["prompt"]
+            prompt = prompt.item() if isinstance(prompt, np.ndarray) else str(prompt)
+            if not prompt.startswith(self.prefix):
+                data["prompt"] = np.asarray(f"{self.prefix} {prompt}".strip())
+        return data
+
+
+@dataclasses.dataclass(frozen=True)
 class Normalize(DataTransformFn):
     norm_stats: at.PyTree[NormStats] | None
     # If true, will use quantile normalization. Otherwise, normal z-score normalization will be used.

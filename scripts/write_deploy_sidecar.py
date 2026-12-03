@@ -61,6 +61,10 @@ def main() -> None:
         "--pretrain-source", default=None, help="URI of the pretrain checkpoint this run was initialised from"
     )
     ap.add_argument("--dataset-snapshot-id", default=None, help="yam-registry DatasetSnapshot id of the training data")
+    ap.add_argument(
+        "--prompt-prefix", default=None,
+        help="prepended by serve_policy to every prompt the client sends (MetaBC: '<quality=success>')",
+    )
     ap.add_argument("--extra", default=None, help="JSON object merged into the sidecar (e.g. '{\"wandb_url\": ...}')")
     ap.add_argument("--force", action="store_true", help="overwrite an existing deploy_metadata.json")
     args = ap.parse_args()
@@ -98,6 +102,8 @@ def main() -> None:
             "checkpoint_step": int(step_dir.name) if step_dir.name.isdigit() else None,
         }
     )
+    if args.prompt_prefix:
+        meta["prompt_prefix"] = args.prompt_prefix
     if args.extra:
         meta.update(json.loads(args.extra))
     out.write_text(json.dumps(meta, indent=2))
