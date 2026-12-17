@@ -120,6 +120,9 @@ class Pi0(_model.BaseModel):
             self.action_time_mlp_in = nnx.Linear(2 * action_expert_config.width, action_expert_config.width, rngs=rngs)
             self.action_time_mlp_out = nnx.Linear(action_expert_config.width, action_expert_config.width, rngs=rngs)
         self.action_out_proj = nnx.Linear(action_expert_config.width, config.action_dim, rngs=rngs)
+        if config.quality_token_in_front:
+            # Matt's tag-in-front: 2 rows (success / failure), zero-init so the model starts identical to the base checkpoint.
+            self.quality_embed = nnx.Param(jnp.zeros((2, paligemma_config.width), dtype=jnp.float32))
 
         # This attribute gets automatically set by model.train() and model.eval().
         self.deterministic = True
@@ -131,6 +134,12 @@ class Pi0(_model.BaseModel):
         input_mask = []
         ar_mask = []
         tokens = []
+        # quality token first (before the images); row -1 = no tag -> a masked (padding) slot, so no-tag batches are unchanged
+        if hasattr(self, "quality_embed") and obs.quality_idx is not None:
+            qidx = jnp.asarray(obs.quality_idx)
+            tokens.append(self.quality_embed[jnp.clip(qidx, 0, 1)][:, None, :])
+            input_mask.append((qidx >= 0)[:, None])
+            ar_mask += [False]
         # embed images
         for name in obs.images:
             image_tokens, _ = self.PaliGemma.img(obs.images[name], train=False)
@@ -145,6 +154,8 @@ class Pi0(_model.BaseModel):
             )
             # image tokens attend to each other
             ar_mask += [False] * image_tokens.shape[1]
+        if hasattr(self, "quality_embed") and obs.quality_idx is not None:
+            tokens[0] = tokens[0].astype(tokens[-1].dtype)  # match the (bf16) image/text embedding dtype
 
         # add language (aka tokenized inputs)
         if obs.tokenized_prompt is not None:

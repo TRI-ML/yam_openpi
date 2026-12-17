@@ -9,6 +9,7 @@ the per-input rules:
   oopsie_<lab>   an oopsie-YAM unit export (18-D, padded): keep dims 0:14, cameras base_0_rgb/left_wrist_0_rgb/
                  right_wrist_0_rgb -> top/left_wrist/right_wrist; quality = `success` column; real
   absim          ABC-sim; quality from meta/episode_labels.jsonl by GLOBAL episode_index, trivial_success dropped; sim
+  yamreal        real YAM stations (v3 -> convert_source --keep-flags -> stage-1 repo); quality = is_demo, real
   absimteleop    ABC SIM TELEOP (abc_sim_v3ar): ONE merged v2.1 dir, built from the 24 v3.0 task repos by convert_source.py
                  --keep-flags + stage-1 assemble; source absim_teleop, success, sim; nothing refused (the is_intervention
                  fraction is printed and recorded when the column exists)
@@ -146,8 +147,17 @@ def repo_episodes(label, d, a):
     elif label == "absimteleop":
         cams = {c: c for c in CAMS}
         lab = lambda e: ("absim_teleop", 1, 1)
+    elif label == "yamreal":
+        # real YAM stations (yam-data lerobot_v3 -> convert_source --keep-flags -> stage-1): quality from the per-frame
+        # is_demo flag (False = failed teleop take or failed policy rollout), cams already top/left_wrist/right_wrist, real
+        cams = {c: c for c in CAMS}
+        def lab(e):
+            ep = e["episode_index"]; ch = ep // info["chunks_size"]
+            t = pq.read_table(d / f"data/chunk-{ch:03d}/episode_{ep:06d}.parquet")
+            q = int(t["is_demo"].to_numpy()[0]) if "is_demo" in t.column_names else 1
+            return "yam_real", q, 0
     else:
-        raise SystemExit(f"unknown --repo label {label!r} (abcmolmo | oopsie_<lab> | absim | absimteleop)")
+        raise SystemExit(f"unknown --repo label {label!r} (abcmolmo | oopsie_<lab> | absim | absimteleop | yamreal)")
     if label in a.limit: eps = eps[: a.limit[label]]
     recs = []
     for e in eps:

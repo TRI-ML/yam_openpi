@@ -33,6 +33,12 @@ class Pi0Config(_model.BaseModelConfig):
     discrete_state_input: bool = None  # type: ignore
 
     pytorch_compile_mode: str | None = "max-autotune"
+    # Matt's "tag in front" (metabc-rl abc_patch/TAG_IN_FRONT.md), ported: a prompt that starts with exactly
+    # `<quality=success>` / `<quality=failure>` is stripped of the tag and ONE learned token from a zero-initialised 2-row
+    # embedding (`quality_embed`, rows success / failure) is placed at the very front of the prefix, before the image tokens.
+    # No tag -> no token (ExpertBC unchanged). The pi0 prefix is already bidirectional, so the gain is the trainable
+    # zero-init token at its own (fast) lr, not visibility. Train with TrainConfig.outcome_embed_lr_scale.
+    quality_token_in_front: bool = False
 
     def __post_init__(self):
         if self.max_token_len is None:
@@ -80,6 +86,7 @@ class Pi0Config(_model.BaseModelConfig):
                 state=jax.ShapeDtypeStruct([batch_size, self.action_dim], jnp.float32),
                 tokenized_prompt=jax.ShapeDtypeStruct([batch_size, self.max_token_len], jnp.int32),
                 tokenized_prompt_mask=jax.ShapeDtypeStruct([batch_size, self.max_token_len], bool),
+                quality_idx=jax.ShapeDtypeStruct([batch_size], jnp.int32) if self.quality_token_in_front else None,
             )
         action_spec = jax.ShapeDtypeStruct([batch_size, self.action_horizon, self.action_dim], jnp.float32)
 

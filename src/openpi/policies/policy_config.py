@@ -1,3 +1,5 @@
+import dataclasses
+import json
 import logging
 import os
 import pathlib
@@ -55,7 +57,12 @@ def create_trained_policy(
         model = train_config.model.load_pytorch(train_config, weight_path)
         model.paligemma_with_expert.to_bfloat16_for_selected_params("bfloat16")
     else:
-        model = train_config.model.load(_model.restore_params(checkpoint_dir / "params", dtype=jnp.bfloat16))
+        params = _model.restore_params(checkpoint_dir / "params", dtype=jnp.bfloat16)
+        has_quality = "quality_embed" in params and hasattr(train_config.model, "quality_token_in_front")
+        if has_quality != bool(getattr(train_config.model, "quality_token_in_front", False)) and hasattr(train_config.model, "quality_token_in_front"):
+            logging.info(f"tag-in-front auto-detect: checkpoint has quality_embed={has_quality}; overriding config")
+            train_config = dataclasses.replace(train_config, model=dataclasses.replace(train_config.model, quality_token_in_front=has_quality))
+        model = train_config.model.load(params)
     data_config = train_config.data.create(train_config.assets_dirs, train_config.model)
     if norm_stats is None:
         # We are loading the norm stats from the checkpoint instead of the config assets dir to make sure
@@ -73,11 +80,26 @@ def create_trained_policy(
         except ImportError:
             pytorch_device = "cpu"
 
+    # deploy_metadata.json may carry a prompt_prefix (MetaBC `<quality=success>`); the client sends the bare instruction
+    sidecar = pathlib.Path(checkpoint_dir) / "deploy_metadata.json"
+    prompt_prefix = json.loads(sidecar.read_text()).get("prompt_prefix") if sidecar.is_file() else None
+    if prompt_prefix:
+        logging.info(f"prompt_prefix from sidecar: {prompt_prefix!r}")
+    # OPENPI_PROMPT_PREFIX replaces it for this server (the eval app's metadata choice): a tag, or `none` for no prefix
+    override = os.environ.get("OPENPI_PROMPT_PREFIX")
+    if override is not None and override.strip():
+        chosen = transforms.prompt_prefix_override(override, prompt_prefix)
+        logging.info(f"prompt_prefix override from OPENPI_PROMPT_PREFIX: {chosen!r} (sidecar: {prompt_prefix!r})")
+        if chosen and chosen not in transforms.QUALITY_TAGS:
+            logging.warning(f"prompt_prefix {chosen!r} is not one of {transforms.QUALITY_TAGS}: it is prepended as plain text")
+        prompt_prefix = chosen
+
     return _policy.Policy(
         model,
         transforms=[
             *repack_transforms.inputs,
             transforms.InjectDefaultPrompt(default_prompt),
+            transforms.PrependPrompt(prompt_prefix),
             *data_config.data_transforms.inputs,
             transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
             *data_config.model_transforms.inputs,

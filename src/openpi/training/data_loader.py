@@ -439,7 +439,8 @@ def create_torch_dataset(
                 hit = sum(t in remap for t in dataset_meta.tasks.values())
                 logging.info(f"prompt remap {data_config.prompt_remap_json}: {hit} of {len(dataset_meta.tasks)} task strings remapped")
             prompt = _transforms.QualityDomainPrefixPrompt(dataset_meta.tasks, dropout_p=data_config.meta_prefix_dropout,
-                                                           field_dropout=data_config.meta_prefix_field_dropout, prompt_remap=remap)
+                                                           field_dropout=data_config.meta_prefix_field_dropout, prompt_remap=remap,
+                                                           include_domain=data_config.meta_prefix_domain)
         else:
             prompt = _transforms.PromptFromLeRobotTask(dataset_meta.tasks)
         dataset = TransformedDataset(dataset, [prompt])

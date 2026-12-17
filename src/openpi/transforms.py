@@ -113,6 +113,33 @@ class InjectDefaultPrompt(DataTransformFn):
 
 
 @dataclasses.dataclass(frozen=True)
+class PrependPrompt(DataTransformFn):
+    """Deploy-time prompt prefix from the checkpoint's deploy_metadata.json `prompt_prefix` (MetaBC: `<quality=success>`),
+    so a station client that sends the bare task instruction still conditions the policy as it was trained."""
+
+    prefix: str | None
+
+    def __call__(self, data: DataDict) -> DataDict:
+        if self.prefix and "prompt" in data:
+            prompt = data["prompt"]
+            prompt = prompt.item() if isinstance(prompt, np.ndarray) else str(prompt)
+            if not prompt.startswith(self.prefix):
+                data["prompt"] = np.asarray(f"{self.prefix} {prompt}".strip())
+        return data
+
+
+def prompt_prefix_override(override: str | None, sidecar_prefix: str | None) -> str | None:
+    """Serve-time choice of the prompt prefix (env OPENPI_PROMPT_PREFIX, set per server start by the station app).
+    Unset or blank -> the sidecar's `prompt_prefix` (the checkpoint's own default); `none` -> no prefix at all (a
+    tag-in-front model then gets quality_idx -1, i.e. no quality token); anything else -> that text, e.g.
+    `<quality=failure>`."""
+    if override is None or not override.strip():
+        return sidecar_prefix
+    override = override.strip()
+    return None if override.lower() == "none" else override
+
+
+@dataclasses.dataclass(frozen=True)
 class Normalize(DataTransformFn):
     norm_stats: at.PyTree[NormStats] | None
     # If true, will use quantile normalization. Otherwise, normal z-score normalization will be used.
@@ -249,10 +276,24 @@ class AbsoluteActions(DataTransformFn):
         data["actions"] = actions
         return data
 
+QUALITY_TAGS = ("<quality=success>", "<quality=failure>")  # row 0 / row 1 of Pi0.quality_embed
+
+
+def split_quality_tag(prompt: str) -> tuple[int, str]:
+    """Matt's tag-in-front gate: only a prompt that STARTS with exactly one of QUALITY_TAGS gets a row (0 success / 1 failure)
+    and the tag stripped; anything else -> -1 and the prompt unchanged (ExpertBC path)."""
+    for row, tag in enumerate(QUALITY_TAGS):
+        if prompt.startswith(tag):
+            return row, prompt[len(tag):].lstrip()
+    return -1, prompt
+
+
 @dataclasses.dataclass(frozen=True)
 class TokenizePrompt(DataTransformFn):
     tokenizer: _tokenizer.PaligemmaTokenizer
     discrete_state_input: bool = False
+    # Pi0Config.quality_token_in_front: emit `quality_idx` (0/1/-1) and tokenize the prompt WITHOUT the leading tag.
+    quality_token: bool = False
 
     def __call__(self, data: DataDict) -> DataDict:
         if (prompt := data.pop("prompt", None)) is None:
@@ -273,8 +314,13 @@ class TokenizePrompt(DataTransformFn):
         if not isinstance(prompt, str):
             prompt = prompt.item()
 
+        extra = {}
+        if self.quality_token:
+            row, prompt = split_quality_tag(prompt)
+            extra["quality_idx"] = np.int32(row)
+
         tokens, token_masks = self.tokenizer.tokenize(prompt, state)
-        return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks}
+        return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks, **extra}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -350,6 +396,7 @@ class QualityDomainPrefixPrompt(DataTransformFn):
     seed: int = 0
     field_dropout: bool = False
     prompt_remap: dict[str, str] | None = None
+    include_domain: bool = True  # False: quality-only prefix `<quality=..> <task>`
 
     def __call__(self, data: DataDict) -> DataDict:
         task = self.tasks[int(data["task_index"])]
@@ -364,15 +411,15 @@ class QualityDomainPrefixPrompt(DataTransformFn):
         parts = []
         if not drop_q:
             parts.append(f"<quality={'success' if int(data['quality']) == 1 else 'failure'}>")
-        if not drop_d:
+        if not drop_d and self.include_domain:
             parts.append(f"<domain={'sim' if int(data['domain']) == 1 else 'real'}>")
         parts.append(task)
         return {**data, "prompt": " ".join(parts), "prefix_dropped": np.int32(drop_q or drop_d),
                 "quality_dropped": np.int32(drop_q), "domain_dropped": np.int32(drop_d)}
 
 
-# Loss/telemetry groups of the stage-2 `source` column (abc|molmo|oopsie_<lab>|absim|absim_teleop).
-SOURCE_GROUPS = ("abc", "oopsie", "absim", "absim_teleop")
+# Loss/telemetry groups of the stage-2 `source` column (abc|molmo|oopsie_<lab>|absim|absim_teleop|yam_real).
+SOURCE_GROUPS = ("abc", "oopsie", "absim", "absim_teleop", "yam_real")
 
 
 def source_group(source: str) -> int:
@@ -384,6 +431,8 @@ def source_group(source: str) -> int:
         return 2
     if source == "absim_teleop":
         return 3
+    if source == "yam_real":  # real YAM harvest repos (assemble_v21 label yamreal)
+        return 4
     raise ValueError(f"unknown source {source!r}")
 
 
