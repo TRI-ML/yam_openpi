@@ -108,3 +108,14 @@ def test_prepend_prompt_prefix_once():
     assert pre({"prompt": np.asarray("<quality=success> make coffee")})["prompt"].item() == "<quality=success> make coffee"
     assert _transforms.PrependPrompt(None)({"prompt": "make coffee"})["prompt"] == "make coffee"  # ExpertBC: untouched
     assert "prompt" not in pre({"state": np.zeros(14)})
+
+
+def test_prompt_prefix_override():
+    f = _transforms.prompt_prefix_override
+    assert f(None, "<quality=success>") == "<quality=success>"  # unset: the checkpoint's own prefix
+    assert f("  ", "<quality=success>") == "<quality=success>"
+    assert f("<quality=failure>", "<quality=success>") == "<quality=failure>"
+    assert f("none", "<quality=success>") is None and f("NONE", None) is None
+    # the chosen tag selects the embedding row; no prefix leaves the tag-in-front model without a quality token
+    assert _transforms.split_quality_tag(_transforms.PrependPrompt(f("<quality=failure>", "<quality=success>"))({"prompt": "sort"})["prompt"].item())[0] == 1
+    assert _transforms.split_quality_tag(_transforms.PrependPrompt(f("none", "<quality=success>"))({"prompt": "sort"})["prompt"])[0] == -1

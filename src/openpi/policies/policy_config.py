@@ -85,6 +85,14 @@ def create_trained_policy(
     prompt_prefix = json.loads(sidecar.read_text()).get("prompt_prefix") if sidecar.is_file() else None
     if prompt_prefix:
         logging.info(f"prompt_prefix from sidecar: {prompt_prefix!r}")
+    # OPENPI_PROMPT_PREFIX replaces it for this server (the eval app's metadata choice): a tag, or `none` for no prefix
+    override = os.environ.get("OPENPI_PROMPT_PREFIX")
+    if override is not None and override.strip():
+        chosen = transforms.prompt_prefix_override(override, prompt_prefix)
+        logging.info(f"prompt_prefix override from OPENPI_PROMPT_PREFIX: {chosen!r} (sidecar: {prompt_prefix!r})")
+        if chosen and chosen not in transforms.QUALITY_TAGS:
+            logging.warning(f"prompt_prefix {chosen!r} is not one of {transforms.QUALITY_TAGS}: it is prepended as plain text")
+        prompt_prefix = chosen
 
     return _policy.Policy(
         model,

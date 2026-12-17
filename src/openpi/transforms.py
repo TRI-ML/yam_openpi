@@ -128,6 +128,17 @@ class PrependPrompt(DataTransformFn):
         return data
 
 
+def prompt_prefix_override(override: str | None, sidecar_prefix: str | None) -> str | None:
+    """Serve-time choice of the prompt prefix (env OPENPI_PROMPT_PREFIX, set per server start by the station app).
+    Unset or blank -> the sidecar's `prompt_prefix` (the checkpoint's own default); `none` -> no prefix at all (a
+    tag-in-front model then gets quality_idx -1, i.e. no quality token); anything else -> that text, e.g.
+    `<quality=failure>`."""
+    if override is None or not override.strip():
+        return sidecar_prefix
+    override = override.strip()
+    return None if override.lower() == "none" else override
+
+
 @dataclasses.dataclass(frozen=True)
 class Normalize(DataTransformFn):
     norm_stats: at.PyTree[NormStats] | None
